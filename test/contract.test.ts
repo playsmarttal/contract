@@ -55,9 +55,49 @@ test("requireServiceToken rejects a missing or wrong token", async () => {
   });
 });
 
-test("requireServiceToken allows requests when no token is configured", async () => {
-  await withEnv({ SERVICE_TOKEN: undefined }, () => {
-    requireServiceToken({ headers: { get: () => null } });
+const request = (token: string | null) => ({ headers: { get: () => token } });
+
+test("requireServiceToken allows an unset token only in local development", async () => {
+  await withEnv({ SERVICE_TOKEN: undefined, NODE_ENV: undefined, RENDER: undefined }, () => {
+    requireServiceToken(request(null));
+  });
+});
+
+test("requireServiceToken refuses every request when a deployed service has no token", async () => {
+  for (const deployed of [
+    { NODE_ENV: "production", RENDER: undefined },
+    { NODE_ENV: undefined, RENDER: "true" },
+  ]) {
+    for (const token of [undefined, "", "   "]) {
+      await withEnv({ ...deployed, SERVICE_TOKEN: token, SERVICE_TOKEN_PREVIOUS: undefined }, () => {
+        assert.throws(() => requireServiceToken(request(null)), /service token/);
+        assert.throws(() => requireServiceToken(request("")), /service token/);
+        assert.throws(() => requireServiceToken(request("anything")), /service token/);
+      });
+    }
+  }
+});
+
+test("requireServiceToken accepts the previous token while tokens are rotated", async () => {
+  await withEnv({ SERVICE_TOKEN: "new", SERVICE_TOKEN_PREVIOUS: "old" }, () => {
+    requireServiceToken(request("new"));
+    requireServiceToken(request("old"));
+    assert.throws(() => requireServiceToken(request("older")), /service token/);
+    assert.throws(() => requireServiceToken(request(null)), /service token/);
+    assert.equal((serviceHeaders() as Record<string, string>)["x-service-token"], "new");
+  });
+  await withEnv({ SERVICE_TOKEN: "new", SERVICE_TOKEN_PREVIOUS: "" }, () => {
+    assert.throws(() => requireServiceToken(request("")), /service token/);
+    assert.throws(() => requireServiceToken(request("old")), /service token/);
+  });
+});
+
+test("a refusal never repeats a token", async () => {
+  await withEnv({ SERVICE_TOKEN: "secret-value" }, () => {
+    assert.throws(
+      () => requireServiceToken(request("guessed-value")),
+      (error: Error) => !/secret-value|guessed-value/.test(error.message),
+    );
   });
 });
 
