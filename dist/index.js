@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 export function serviceToken() {
     return process.env.SERVICE_TOKEN?.trim() ?? "";
 }
@@ -9,11 +10,29 @@ export function serviceHeaders(extra) {
         ...(extra ?? {}),
     };
 }
+/** Render sets RENDER on every service, so a missing NODE_ENV cannot open a deployed one. */
+function isDeployed() {
+    return process.env.NODE_ENV === "production" || Boolean(process.env.RENDER);
+}
+/** Compares digests, so the time taken does not depend on the token or its length. */
+function sameToken(received, expected) {
+    const digest = (value) => createHash("sha256").update(value).digest();
+    return timingSafeEqual(digest(received), digest(expected));
+}
+/**
+ * Throws unless the request carries the shared service token.
+ *
+ * SERVICE_TOKEN_PREVIOUS is also accepted when set, so a token can be rotated
+ * without an outage. A deployed service with no token refuses every request.
+ * Without a token, only local development is open.
+ */
 export function requireServiceToken(req) {
-    const expected = serviceToken();
-    if (!expected)
+    const accepted = [serviceToken(), process.env.SERVICE_TOKEN_PREVIOUS?.trim() ?? ""].filter(Boolean);
+    if (accepted.length === 0 && !isDeployed())
         return;
-    if (req.headers.get("x-service-token") !== expected) {
+    const received = req.headers.get("x-service-token") ?? "";
+    const matches = accepted.map((token) => sameToken(received, token));
+    if (!matches.includes(true)) {
         throw new Error("Invalid or missing service token");
     }
 }

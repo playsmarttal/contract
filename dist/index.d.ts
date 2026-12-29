@@ -34,6 +34,13 @@ export type ShippingLabel = {
 };
 export declare function serviceToken(): string;
 export declare function serviceHeaders(extra?: HeadersInit): HeadersInit;
+/**
+ * Throws unless the request carries the shared service token.
+ *
+ * SERVICE_TOKEN_PREVIOUS is also accepted when set, so a token can be rotated
+ * without an outage. A deployed service with no token refuses every request.
+ * Without a token, only local development is open.
+ */
 export declare function requireServiceToken(req: {
     headers: {
         get(name: string): string | null;
